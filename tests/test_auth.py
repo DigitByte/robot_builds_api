@@ -31,6 +31,8 @@ def test_rejected_tokens(client, app, account):
     tampered = ".".join([header, payload, ("A" if sig[0] != "A" else "B") + sig[1:]])
     for bad in [
         tampered,
+        jwt.encode(claims, key, algorithm="HS512"),
+        jwt.encode({"exp": claims["exp"]}, key),
         "broken",
         jwt.encode({"sub": "1"}, key),
         jwt.encode({**claims, "sub": "abc"}, key),
@@ -38,7 +40,7 @@ def test_rejected_tokens(client, app, account):
     ]:
         result = client.get("/me", headers={"Authorization": f"Bearer {bad}"})
         assert result.status_code == 401
-        assert result.json["error"]["code"] == "INVALID_TOKEN"
+        assert result.json["error"]["code"] == "UNAUTHENTICATED"
     expired = jwt.encode({**claims, "exp": int(time()) - 1}, key)
     result = client.get("/me", headers={"Authorization": f"Bearer {expired}"})
     assert result.status_code == 401

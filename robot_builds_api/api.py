@@ -1,7 +1,8 @@
 from flask import Blueprint, g, render_template, request
 from sqlalchemy.exc import IntegrityError
 
-from .auth_utils import error, issue_token, require_auth
+from .auth_utils import issue_token, require_auth, require_admin
+from .errors import error
 from .extensions import db
 from .models import BUILD_STAGES, RobotBuild, User
 
@@ -24,7 +25,7 @@ def payload():
 
 
 def clean_string(value, maximum):
-    if isinstance(value, str):
+    if isinstance(value, str) and "\0" not in value:
         value = value.strip()
         if 1 <= len(value) <= maximum:
             return value
@@ -52,21 +53,29 @@ def save_profile(user, status):
         if db.session.scalar(db.select(User.id).where(User.email == email)):
             return error("EMAIL_TAKEN", "Email is already registered.", 409)
         raise
-    return {"user": profile(user)}, status
+    return ({"user": profile(user)} if status == 201 else profile(user)), status
+
+
+def credentials(data):
+    email = clean_string(data.get("email"), 255)
+    password = data.get("password")
+    fields = {key: "Unsupported field." for key in data.keys() - {"email", "password"}}
+    if not email or len(email.lower()) > 255:
+        fields["email"] = "Enter an email between 1 and 255 characters."
+    if (
+        not isinstance(password, str)
+        or not 8 <= len(password) <= 128
+        or not password.strip()
+    ):
+        fields["password"] = "Enter a nonblank password between 8 and 128 characters."
+    return email.lower() if email else None, password, fields
 
 
 @api.post("/registration")
+@api.post("/register")
+@api.post("/auth/register")
 def register():
-    data = payload()
-    email = clean_string(data.get("email"), 255)
-    password = data.get("password")
-    fields = {}
-    if email is None:
-        fields["email"] = "Enter an email between 1 and 255 characters."
-    if password is None:
-        fields["password"] = "Password is required."
-    elif not isinstance(password, str) or not 8 <= len(password) <= 128:
-        fields["password"] = "Enter a password between 8 and 128 characters."
+    email, password, fields = credentials(payload())
     if fields:
         return invalid("Invalid registration data.", fields)
     user = User(email=email, role="user")
@@ -76,17 +85,13 @@ def register():
 
 
 @api.post("/login")
+@api.post("/auth/login")
 def login():
-    data = payload()
-    email = clean_string(data.get("email"), 255)
-    password = data.get("password")
+    email, password, fields = credentials(payload())
+    if fields:
+        return invalid("Invalid login data.", fields)
     user = db.session.scalar(db.select(User).where(User.email == email))
-    if (
-        not user
-        or not isinstance(password, str)
-        or not 8 <= len(password) <= 128
-        or not user.check_password(password)
-    ):
+    if not user or not user.check_password(password):
         return error("INVALID_CREDENTIALS", "Invalid email or password.", 401)
     return {"access_token": issue_token(user)}
 
@@ -96,24 +101,22 @@ def login():
 def me():
     user = g.current_user
     if request.method == "GET":
-        return {"user": profile(user)}
+        return profile(user)
     data = payload()
     email = clean_string(data.get("email"), 255)
     fields = {key: "Field cannot be updated." for key in data.keys() - {"email"}}
-    if email is None:
+    if not email or len(email.lower()) > 255:
         fields["email"] = "Enter an email between 1 and 255 characters."
     if fields:
         return invalid("Invalid profile data.", fields)
-    user.email = email
+    user.email = email.lower()
     return save_profile(user, 200)
 
 
 @api.get("/admin/ping")
-@require_auth
+@require_admin
 def admin_ping():
-    if g.current_user.role != "admin":
-        return error("FORBIDDEN", "Administrator access required.", 403)
-    return {"message": "pong"}
+    return {"message": "Admin access granted."}
 
 
 def visible_builds():
@@ -137,7 +140,8 @@ def build_json(build):
 def save_build(build, creating=False):
     data = payload()
     fields = {
-        key: "Field cannot be set." for key in data.keys() - {"name", "description", "stage"}
+        key: "Field cannot be set."
+        for key in data.keys() - {"name", "description", "stage"}
     }
     name = clean_string(data.get("name"), 255)
     if (creating or "name" in data) and name is None:

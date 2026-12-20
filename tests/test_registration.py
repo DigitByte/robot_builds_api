@@ -5,7 +5,9 @@ from robot_builds_api.models import User
 
 
 def test_registration(client, app):
-    data = {"email": " dev@example.com ", "password": "test-password", "role": "admin"}
+    data = {"email": " DeV@example.com ", "password": "test-password", "role": "admin"}
+    assert client.post("/registration", json=data).status_code == 400
+    data.pop("role")
     result = client.post("/registration", json=data)
     assert result.status_code == 201
     profile = result.json["user"]
@@ -49,3 +51,29 @@ def test_missing_fields(client):
         "email",
         "password",
     }
+
+
+def test_salts_and_aliases(app, client):
+    for i, path in enumerate(["/register", "/auth/register"]):
+        data = {"email": f" Test{i} ", "password": "  test password "}
+        assert client.post(path, json=data).status_code == 201
+        data["email"] = data["email"].strip().lower()
+        assert client.post("/auth/login", json=data).status_code == 200
+        assert client.post(path, json=data).status_code == 409
+    with app.app_context():
+        a, b = db.session.scalars(db.select(User)).all()
+        assert (
+            a.password_hash.startswith("scrypt:") and a.password_hash != b.password_hash
+        )
+        assert a.check_password(data["password"]) and not a.check_password(
+            data["password"].strip()
+        )
+
+
+def test_bad_bodies(client):
+    for path in ["/register", "/login"]:
+        for body in ["{", "[]", "null", '{"email":"a","password":"        "}']:
+            r = client.post(path, data=body, content_type="application/json")
+            assert (
+                r.status_code == 400 and r.json["error"]["code"] == "VALIDATION_ERROR"
+            )

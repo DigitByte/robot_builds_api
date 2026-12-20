@@ -10,7 +10,7 @@ from .models import User
 @with_appcontext
 def promote_admin(email):
     """Grant administrator access to an existing registered account."""
-    user = db.session.scalar(db.select(User).where(User.email == email.strip()))
+    user = db.session.scalar(db.select(User).where(User.email == email.strip().lower()))
     if user is None:
         raise click.ClickException("No registered account has that email.")
     user.role = "admin"
