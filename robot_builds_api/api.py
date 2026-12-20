@@ -20,7 +20,6 @@ def tracker():
     return render_template("tracker.html", stages=BUILD_STAGES)
 
 
-
 def profile(user):
     return {
         "id": user.id,

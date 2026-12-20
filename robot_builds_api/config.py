@@ -47,7 +47,8 @@ def configure(app, name, overrides):
         raise ValueError("Set JWT_SECRET_KEY to a random secret of at least 32 bytes.")
     minutes = str(cfg["JWT_ACCESS_LIFETIME_MINUTES"])
     if (
-        not minutes.isascii()
+        len(minutes) > 6
+        or not minutes.isascii()
         or not minutes.isdigit()
         or not 1 <= int(minutes) <= 525600
     ):

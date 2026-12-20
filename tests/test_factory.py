@@ -21,10 +21,7 @@ def test_configuration(monkeypatch):
     assert not prod.debug and not prod.testing
     assert prod.config["SQLALCHEMY_DATABASE_URI"].drivername == "postgresql+psycopg"
     for var in ("DATABASE_URL", "JWT_SECRET_KEY", "JWT_ACCESS_LIFETIME_MINUTES"):
-        monkeypatch.setenv(var, "")
-        with pytest.raises(ValueError):
-            create_app()
-        monkeypatch.undo()
-        monkeypatch.setenv("APP_ENV", "production")
-        monkeypatch.setenv("DATABASE_URL", "postgresql://db/example")
-        monkeypatch.setenv("JWT_SECRET_KEY", secrets.token_hex(32))
+        with monkeypatch.context() as patch:
+            patch.setenv(var, "")
+            with pytest.raises(ValueError):
+                create_app()

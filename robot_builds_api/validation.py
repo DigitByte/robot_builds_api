@@ -5,7 +5,16 @@ from .errors import error
 
 def payload():
     value = request.get_json(silent=True)
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        return {}
+    try:
+        for key, field in value.items():
+            key.encode()
+            if isinstance(field, str):
+                field.encode()
+    except UnicodeEncodeError:
+        return {}
+    return value
 
 
 def clean_string(value, maximum):
