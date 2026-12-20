@@ -1,5 +1,7 @@
 import secrets
+
 import pytest
+
 from robot_builds_api import create_app
 
 

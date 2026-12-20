@@ -4,11 +4,9 @@ from functools import wraps
 import jwt
 from flask import current_app, g, request
 
+from .errors import error
 from .extensions import db
 from .models import User
-
-
-from .errors import error
 
 
 def issue_token(user):
