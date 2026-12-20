@@ -8,6 +8,11 @@ from .models import BUILD_STAGES, RobotBuild, User
 api = Blueprint("api", __name__)
 
 
+@api.get("/health")
+def health():
+    return {"status": "ok"}
+
+
 @api.get("/")
 def tracker():
     return render_template("tracker.html", stages=BUILD_STAGES)
