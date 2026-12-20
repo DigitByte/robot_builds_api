@@ -5,3 +5,11 @@ __pycache__/
 .pytest_cache/
 *.py[cod]
 .DS_Store
+venv/
+.env.*
+!.env.example
+*.db
+*.sqlite*
+.coverage
+htmlcov/
+.ruff_cache/

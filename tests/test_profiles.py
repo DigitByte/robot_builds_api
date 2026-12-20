@@ -6,7 +6,7 @@ def test_profile_isolation(client, account, method):
     alice, auth = account("alice")
     bob, other = account("bob")
     update = getattr(client, method)
-    assert client.get("/me", headers=auth).json["user"] == alice
+    assert client.get("/me", headers=auth).json == alice
     for field in ("id", "password_hash", "created_at", "role"):
         assert (
             update(
@@ -19,5 +19,9 @@ def test_profile_isolation(client, account, method):
     assert update("/me", headers=auth, json={"email": "bob"}).status_code == 409
     updated = update("/me", headers=auth, json={"email": " new "})
     assert updated.status_code == 200
-    assert updated.json["user"] == {**alice, "email": "new"}
-    assert client.get("/me", headers=other).json["user"] == bob
+    assert updated.json == {**alice, "email": "new"}
+    assert client.get("/me", headers=other).json == bob
+    assert (
+        update("/me", headers=other, json={"email": " BOB2 "}).json["email"] == "bob2"
+    )
+    assert client.get("/me", headers=auth).json == updated.json

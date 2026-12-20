@@ -90,8 +90,13 @@ function render() {
 }
 
 async function loadBoard() {
-  const {robot_builds} = await request("/robot-builds");
-  builds = robot_builds;
+  const rows = [];
+  for (let page = 1; ; page++) {
+    const {data} = await request(`/robot-builds?page=${page}&per_page=50`);
+    rows.push(...data.items);
+    if (page >= data.pagination.pages) break;
+  }
+  builds = rows;
   render();
   byId("account").hidden = true;
   byId("projects").hidden = false;

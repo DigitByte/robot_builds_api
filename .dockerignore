@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!robot_builds_api/
+!migrations/
+**/__pycache__/
+**/*.pyc
+**/.env*
+**/*.db

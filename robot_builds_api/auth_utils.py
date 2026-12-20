@@ -4,15 +4,9 @@ from functools import wraps
 import jwt
 from flask import current_app, g, request
 
+from .errors import error
 from .extensions import db
 from .models import User
-
-
-def error(code, message, status, fields=None):
-    detail = {"code": code, "message": message}
-    if fields is not None:
-        detail["fields"] = fields
-    return {"error": detail}, status
 
 
 def issue_token(user):
@@ -32,7 +26,7 @@ def require_auth(view):
     def authenticated(*args, **kwargs):
         parts = request.headers.get("Authorization", "").split()
         if len(parts) != 2 or parts[0].lower() != "bearer":
-            return error("UNAUTHORIZED", "A bearer token is required.", 401)
+            return error("UNAUTHENTICATED", "A bearer token is required.", 401)
         try:
             claims = jwt.decode(
                 parts[1],
@@ -48,17 +42,28 @@ def require_auth(view):
             ):
                 raise ValueError
             user_id = int(subject)
-            if not 1 <= user_id <= 2**63 - 1:
+            if not 1 <= user_id <= 2**31 - 1:
                 raise ValueError
         except jwt.ExpiredSignatureError:
             return error("TOKEN_EXPIRED", "Access token has expired.", 401)
         except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
-            return error("INVALID_TOKEN", "Invalid access token.", 401)
+            return error("UNAUTHENTICATED", "Invalid access token.", 401)
         user = db.session.get(User, user_id)
         if user is None:
-            return error("INVALID_TOKEN", "Invalid access token.", 401)
+            return error("UNAUTHENTICATED", "Invalid access token.", 401)
         g.current_user_id = user_id
         g.current_user = user
         return view(*args, **kwargs)
 
     return authenticated
+
+
+def require_admin(view):
+    @require_auth
+    @wraps(view)
+    def admin(*args, **kwargs):
+        if g.current_user.role != "admin":
+            return error("FORBIDDEN", "Admin access required.", 403)
+        return view(*args, **kwargs)
+
+    return admin
