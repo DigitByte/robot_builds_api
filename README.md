@@ -1,16 +1,20 @@
 # Robot Builds API
 
-[Live project board](https://robot-builds-api.onrender.com/) · [API health](https://robot-builds-api.onrender.com/health) · [Verification and demo guide](docs/verification.md)
+[Live project board](https://robot-builds-api.onrender.com/) · [API health](https://robot-builds-api.onrender.com/health) · [How I tested it](docs/verification.md)
 
-Use fictional data and a unique demo password. Demo accounts persist in PostgreSQL. Render may take a moment to wake up.
+I built this for my BE106 backend project. I wanted one place to keep track of my robot builds, what I’ve tested and what I still need to work on.
 
-A personal workbench for robotics projects. Add a build, record parts and test notes, and move it through **Planned**, **Building**, **Testing**, and **Complete**. The browser board and REST API share the same owner-scoped records.
+For example, I can add CatBot, write down which servos I’m using and move it from **Building** to **Testing**. When I sign back in, my notes and the build stage are still there. The board uses the same API you can try below.
 
-After starting Flask, open [the project board](http://127.0.0.1:5050/). Create an account or sign in, then select **Add project**. Drag a card to another column to change its stage, or select it to edit its notes or delete it. Use the search box to filter by name or notes, and press **N** to add a project. Changes persist when you sign out.
+## Try the board
 
-## Start with Docker
+Open the live board and use a made-up email and a unique demo password. The free Render service can take a little while to wake up. Accounts and projects stay in PostgreSQL, so keep personal info out of the demo.
 
-Install Git, Python 3 and Docker with Compose v2 or newer. Run the engine first. On machines with standalone Compose, replace `docker compose` with `docker-compose`. Use synthetic data for this demo.
+Select **Add project** or press **N**. Drag a card between **Planned**, **Building**, **Testing** and **Complete**. Click a card to edit or delete it. Search checks both the project name and the notes.
+
+## Run it with Docker
+
+This is the setup I’d use to try the whole project locally. You’ll need Git, Python 3, curl and Docker with Compose v2 or newer. Start Docker first. If you have standalone Compose, use `docker-compose` in place of `docker compose`.
 
 ```sh
 git clone https://github.com/DigitByte/robot_builds_api.git
@@ -23,13 +27,13 @@ curl -i http://127.0.0.1:8000/health
 python3 scripts/smoke.py
 ```
 
-Open [the board on port 8000](http://127.0.0.1:8000/). The smoke check uses curl and two random accounts. It verifies authentication, duplicate handling, owner isolation, pagination and a full edit and delete cycle. It removes its test build and leaves two synthetic users. Run without Python's `-O` flag so assertions are enabled.
+Open [the local board](http://127.0.0.1:8000/). The health check should return `200` and `{"status":"ok"}`. The last command runs [a two-user test](scripts/smoke.py). It creates a build under one account and checks what happens when the other account tries to change it. It also checks login, duplicate emails, pagination and deleting a build. It leaves the two test accounts and removes the test build. Leave Python’s assertions on when you run it.
 
-Gunicorn starts after Alembic upgrades the database. The app waits for PostgreSQL 16 on the Compose hostname `db`. Only the app port is exposed on loopback. The named volume `robot_builds_db_data` survives `docker compose down`. Restart with `docker compose up --wait`. Avoid removing volumes unless the data is disposable.
+Compose waits for PostgreSQL 16 to be ready at `db`. Alembic runs the migrations before Gunicorn starts. Only the app port is available on localhost. You can stop everything with `docker compose down` and bring it back with `docker compose up --wait`. Keep the `robot_builds_db_data` volume if you want to keep your builds.
 
-## Local Python and SQLite
+## Run it with Python and SQLite
 
-From the repository root, use Python 3.12. Run the setup script only if you have no .env. It creates private random values and refuses to overwrite an existing file. Back up an existing database before upgrading.
+I use this setup for local development. Start in the cloned repo with Python 3.12. If you already have a database, back it up before running the migrations.
 
 ```sh
 python3.12 -m venv .venv
@@ -43,20 +47,26 @@ flask --app robot_builds_api routes
 flask --app robot_builds_api run --port 5050
 ```
 
-In another terminal, run `python3 scripts/smoke.py http://127.0.0.1:5050`. Tests use isolated SQLite files. The development database is under instance/. The test requirements include the pinned runtime dependencies and pytest. A venv isolates Python packages, while the Docker image also fixes the runtime and OS family.
+Open [the Flask board](http://127.0.0.1:5050/). In another terminal, run `python3 scripts/smoke.py http://127.0.0.1:5050` from the repo. The development database lives in `instance/`. Pytest uses separate temporary SQLite files.
 
-| Setting | Purpose |
+The virtual environment keeps Python packages separate. Docker also packages the Python runtime and base OS. I pinned both the libraries the app uses directly and the packages they depend on. `requirements-dev.txt` includes those pins and pytest.
+
+## Settings
+
+[.env.example](.env.example) lists the local settings. `python3 scripts/setup_env.py` generates random secrets in an ignored `.env` file and won’t overwrite one you already have. Keep that file private.
+
+| Variable | How I use it |
 |---|---|
-| APP_ENV | development enables debug, testing isolates SQLite, production requires PostgreSQL |
-| DATABASE_URL | Defaults to sqlite:///robot_builds.db in development. Compose injects its own URL. Managed PostgreSQL uses TLS and Psycopg 3. |
-| JWT_SECRET_KEY | Private random signing key of at least 32 bytes. Generate with Python secrets.token_hex(32). Keep stable between restarts. |
-| JWT_ACCESS_LIFETIME_MINUTES | Positive whole minutes, default 15, maximum 525600 |
-| POSTGRES_PASSWORD | Local Compose only. Use random hex for URL safety. Changing it does not reinitialize an existing volume. |
-| HOST_PORT / PORT | Optional Compose host port / platform server port. Both default to 8000. |
+| `APP_ENV` | `development` turns on debug mode. `testing` isolates the database. `production` requires PostgreSQL and turns debug off. |
+| `DATABASE_URL` | Defaults to `sqlite:///robot_builds.db` in development. Compose provides its own URL. The live app uses Psycopg 3 and TLS. |
+| `JWT_SECRET_KEY` | Random signing key of at least 32 bytes. The setup script uses `secrets.token_hex(32)`. Keep it stable between restarts. |
+| `JWT_ACCESS_LIFETIME_MINUTES` | Defaults to 15 minutes. Accepts whole numbers from 1 to 525600. |
+| `POSTGRES_PASSWORD` | Local Compose only. Use random hex so it works in a URL. Editing this value won’t change the password in an existing volume. |
+| `HOST_PORT` / `PORT` | Compose host port and server port, respectively. Both default to 8000. |
 
-## API
+## API reference
 
-Use JSON objects and send `Authorization: Bearer <access_token>` on protected routes. For a working two-user example see [the curl walkthrough](scripts/smoke.py). The browser keeps the JWT in session storage.
+Send JSON objects. Health, registration and login are public. For the other API routes, send `Authorization: Bearer <access_token>`. The board keeps the token in session storage.
 
 | Method | Path | Result |
 |---|---|---|
@@ -71,17 +81,31 @@ Use JSON objects and send `Authorization: Bearer <access_token>` on protected ro
 | GET | /admin/ping | Current admins only, 200 |
 | GET | /admin/robot-builds | Admin read-only list with data.role, items and pagination |
 
-Registration and login take email (trimmed, lowercased, 1–255 characters) and password (8–128 characters, never trimmed, cannot be all whitespace). Registration cannot set a role. Profiles exclude hashes. The API checks email length and uniqueness but does not verify mailbox ownership.
+### Accounts and builds
 
-The /robot_builds alias supports the same collection and item operations. Builds include id, name, description, stage, user_id and created_at. Only name (trimmed, 1–255), description (text or null) and stage are writable. POST and PUT require name. PUT resets omitted description to null and stage to Planned. PATCH updates only supplied fields. Stage retains the board's four values. Times use UTC.
+- **Accounts** use an email and password. The API trims and lowercases the email (1–255 characters). Passwords are 8–128 characters, keep their spaces and can’t be all whitespace. The API checks for duplicate addresses but doesn’t verify mailbox ownership. You can’t set a role when registering or updating a profile.
+- **Builds** include `id`, `name`, `description`, `stage`, `user_id` and `created_at`. Times are UTC. You can change the name (1–255 characters after trimming), description (text or null) and stage. The older `/robot_builds` spelling works for both the list and individual builds.
+- **POST and PUT** require a name. If I send just a name with PUT, the description goes back to `null` and the stage goes back to `Planned`. If I only want to change the name and keep my notes, I use PATCH.
 
-Lists use increasing IDs. Try `?page=1&per_page=20`. Page starts at one and is capped at 2147483647. Page size is 1–50. Repeated or malformed pagination values fail. Metadata contains page, per_page, total and pages. The database filters by owner before counting. Empty lists have zero pages and past-end reads return 200 with empty items.
+### Lists and errors
 
-Errors use `{"error":{"code":"NOT_FOUND","message":"Robot build not found."}}` with optional validation fields. Expect 400 for invalid input, 401 for failed credentials, invalid or expired tokens, 403 for insufficient admin rights, 404 for absent or inaccessible records, 405 for wrong method, 409 for duplicate email, 413 for requests over 1 MiB and a generic 500 for unexpected failures.
+Try `GET /robot-builds?page=1&per_page=20`. Those are the defaults. Results come back in increasing ID order. Page numbers run from 1 to 2147483647 and page size runs from 1 to 50. Repeated or invalid pagination values return 400.
 
-## Try a local account
+The response includes `page`, `per_page`, `total` and `pages`. The API filters by owner before counting, so someone else’s projects won’t affect your total. An empty collection has zero pages. Going past the last page returns 200 with an empty list.
 
-Run this Bash example against Compose with a new synthetic address. Use a unique demo password. The trusted CLI promotion below is only for an isolated local database.
+If I request a build that’s missing or belongs to someone else, I get the same 404 response in both cases.
+
+```json
+{"error":{"code":"NOT_FOUND","message":"Robot build not found."}}
+```
+
+Validation errors can also include `fields`. Other responses include 400 for invalid input, 401 for bad credentials or an invalid or expired token, 403 for missing admin permissions, 405 for the wrong method, 409 for duplicate email, 413 for a request over 1 MiB and a generic 500 for unexpected errors.
+
+## Try it from the terminal
+
+Run this Bash example against your own local Compose database. It creates a demo account with a random password, updates the email and takes Scout through a create, edit, read and delete cycle.
+
+Watch what happens to `/admin/ping`. The first call should return 403. After the local CLI promotes the account, the same token should get 200. Only run that promotion in an isolated local setup.
 
 ```bash
 base=http://127.0.0.1:8000
@@ -104,14 +128,26 @@ api "$base/admin/robot-builds"
 unset credentials token
 ```
 
-## Design and deployment
+## How it works
 
-The Flask factory loads runtime configuration, binds SQLAlchemy and Migrate, and registers the API and build blueprints. One developer owns many builds. The required indexed foreign key enforces ownership in storage. ORM relationships provide navigation in Python. Alembic manages schema changes. The email migration stops on collisions so an operator can resolve them before retrying.
+The [Flask factory](robot_builds_api/__init__.py) loads the settings, connects SQLAlchemy and Flask-Migrate, then registers the API and build blueprints. That lets the tests use a separate database.
 
-Werkzeug scrypt salts and hashes passwords. Verification checks a candidate against the stored hash. HS256 signs readable JWT claims. Only the verified subject determines identity. Admin permissions come from the current database row. Ordinary routes always enforce ownership, even for admins. Signing out clears the browser token. A copied token remains valid until expiry unless the signing key changes.
+One user can own several builds. The indexed `user_id` foreign key links each build to an existing user. The ORM relationships let me follow that link in Python. The [build routes](robot_builds_api/robot_builds/routes.py) check the owner on every request, even for admins. Admins have a separate read-only list.
 
-For the hosted demo, create a Neon PostgreSQL database and a single Render Docker web service from main. Set APP_ENV to production, DATABASE_URL to the provider's direct PostgreSQL connection with sslmode=require, a new JWT_SECRET_KEY and a 15-minute lifetime in the service environment. Render supplies PORT. Set /health as the health path. Keep one instance and serialize migrations before scaling out. Verify with `python3 scripts/smoke.py https://YOUR-SERVICE` only on a service you control. Free instances may sleep. Health tests process availability, while the smoke check also exercises storage.
+Werkzeug uses scrypt with a different salt for each password. Login checks the password against the stored hash. A JWT’s contents are readable, so I keep sensitive data out of it. The API verifies the HS256 signature and expiration, uses the subject to look up the user and checks their current role in the database. Signing out clears the browser token. A copy can still work until it expires or the signing key changes.
 
-If startup fails, check `docker compose logs --tail=40 app` for missing variables, a wrong database host or migration failure. Check `docker compose ps` for DB readiness. Use HOST_PORT if 8000 is busy. For a 401, sign in again and check Bearer syntax. Keep credentials out of logs and screenshots.
+## Deploying on Render and Neon
 
-This portfolio demo tracks projects and notes. It does not drive physical robots. Future work includes component inventories, rate limiting, verified account recovery and per-session revocation.
+1. Create a PostgreSQL database on Neon and a single Docker web service on Render from `main`.
+2. In Render, set `APP_ENV=production`, `DATABASE_URL` to the direct Neon URL with `sslmode=require`, a fresh `JWT_SECRET_KEY` and `JWT_ACCESS_LIFETIME_MINUTES=15`. Render supplies `PORT`.
+3. Set the health check to `/health`. I deploy manually and run migrations at startup on one instance. Before adding instances, move migrations to a single coordinated step.
+4. Check health, then run `python3 scripts/smoke.py https://YOUR-SERVICE` against your own deployment. Health tells you the server responds. The second check actually saves and reads data.
+
+## What I check when something goes wrong
+
+- If the app won’t start, run `docker compose logs --tail=40 app`. Check the environment, signing key and migration output. The email migration stops if two addresses become identical after cleanup. Resolve those accounts separately before retrying.
+- If the database won’t connect, check `docker compose ps` and make sure the app uses `db` as the Compose hostname.
+- If port 8000 is busy, change `HOST_PORT` and use the new port in your local URLs.
+- If you get 401, check the Bearer header and sign in again. Keep passwords, tokens and database URLs out of screenshots.
+
+This project tracks builds and notes. It doesn’t control hardware. I’d like to add a parts list for each build. Before using it for private work, I’d also add rate limits, verified account recovery and a way to revoke individual sessions.

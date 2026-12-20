@@ -1,35 +1,71 @@
-# BE106 verification and demo guide
+# How I tested Robot Builds API
 
-Verified on December 20, 2026 UTC. The public [source](https://github.com/DigitByte/robot_builds_api) and [live board](https://robot-builds-api.onrender.com/) use the Flask package `robot_builds_api`. The local checkout is `~/Desktop/robot_builds_api`. The tested and deployed main revision is [29c9d163fb6d1373931dca474891d479e31fb418](https://github.com/DigitByte/robot_builds_api/commit/29c9d163fb6d1373931dca474891d479e31fb418). The evidence commit adds documentation only. Both main and the public test clone showed a clean working tree at the tested revision.
+For my BE106 project, I wanted to check two things beyond getting a 200 from the server. Could someone else change my build if they knew its ID? Would my project still be there after a redeploy?
 
-## Demonstrate the project
+The second account got a 404 on all four attempts. The original account could still read the build, and a separate test build survived a Render redeploy. **All 35 automated tests passed** in a fresh clone.
 
-1. Open [health](https://robot-builds-api.onrender.com/health), then the board. Register with a fictional address and unique password. Create a rover, move it to Testing and refresh. The stage comes from the database.
-2. Show the owner query in [routes.py](../robot_builds_api/robot_builds/routes.py). The server takes the owner from a verified JWT. Every item lookup includes that owner. Another user sees the same 404 as a missing ID.
-3. Show [the identity checks](../robot_builds_api/auth_utils.py). Authentication determines who the caller is. Authorization checks what they may do now. The current account row controls admin access, even when the JWT predates a promotion or demotion.
-4. Run the [README](../README.md) smoke check locally. Explain the difference between PATCH and PUT by watching the description and stage after replacement. DELETE returns no body.
-5. Show the migration history and restart the local containers. The volume stores PostgreSQL data separately from the app image. Render stores the live records in Neon independently of its web container.
+## What I tested on December 20, 2026 (UTC)
 
-## Milestones and checks
+- [Public GitHub repo](https://github.com/DigitByte/robot_builds_api) · [Live board](https://robot-builds-api.onrender.com/) · [Health check](https://robot-builds-api.onrender.com/health)
+- Local folder `~/Desktop/robot_builds_api`, Flask package `robot_builds_api`, branch `main`.
+- Tested and deployed commit [29c9d163fb6d1373931dca474891d479e31fb418](https://github.com/DigitByte/robot_builds_api/commit/29c9d163fb6d1373931dca474891d479e31fb418). The local checkout and fresh clone were clean at this revision. Later documentation changes have no effect on the running app.
 
-| Milestones | Evidence |
-|---|---|
-| 1–3 | Robotics project tracking, scope, resource contract and response codes in README. Existing stage tracking remains available. |
-| 4–6 | Python 3.12.13, pinned runtime and test requirements, dotenv, unbound extensions and environment checks. Local factory reported development, debug true, testing false, SQLite, 15 minutes. Compose reported production, debug false, testing false, postgresql+psycopg, 15 minutes. |
-| 7–11 | Fast-forwarded the clean checkout to 962bf2f to retain the dark board. Used feature/be106-backend and a real non-fast-forward merge. No manufactured lesson commits. Flask routes showed both blueprints. Local Gunicorn health returned HTTP 200 before the factory commit. |
-| 12–14 | Preserved 0001 and 0002. Generated and reviewed 316424030cb9. A private copy of the existing database kept its user and owned build through upgrade. Exercised downgrade and upgrade on disposable data. Tested collision rejection, salted scrypt, normalized uniqueness and rejection of role overrides. |
-| 15–17 | Tested HS256, subject, expiry, missing claims, invalid signatures, wrong algorithm and unknown accounts. On isolated Gunicorn with a one-minute lifetime the same token returned GET /me 200 immediately, then 401 TOKEN_EXPIRED after 70 seconds. Normal lifetime remained 15 minutes. |
-| 18–20 | Tested two-account profile updates, forbidden fields and duplicates. On local PostgreSQL the same token returned admin ping 403, then 200 after CLI promotion. Admin list returned 200. Tests also check demotion and ordinary owner restrictions. |
-| 21–22 | Inspected PostgreSQL foreign key, role constraint and email uniqueness. Tests verify SQLite foreign keys and one developer with two builds linked in both directions. |
-| 23–26 | Create, list, read, PATCH, PUT and delete verified over HTTP. Both aliases and both directions of cross-owner access tested locally. Live proof below. |
-| 27–30 | Generic 500, JSON errors, 405 Allow header and invalid page cases tested. Local PostgreSQL returned 10, 10, 3 and 0 rows for 23 builds at page size 10, with total 23 and pages 3. Board loaded a test project in Testing after browser registration, save and reload. |
-| 31–32 | Non-root Docker image, Gunicorn on 0.0.0.0:8000, PostgreSQL 16.16, both services healthy. Alembic head 316424030cb9. Database check detected no new upgrade operations. |
-| 33 | Free Render Docker service in Ohio with TLS to free Neon PostgreSQL 16.16. Neon query confirmed the same migration head. A first 12-second request timed out during rollout. Once live, HTTPS returned 200. |
-| 34–35 | Anonymous fresh clone and isolated persistence checks below. Deployed and rechecked the exact merged revision. No paid plan selected. |
+## How to demo it
 
-## Fresh clone and test evidence
+1. Open the health check, then register on the board with a made-up email and unique password. Add a rover, move it to **Testing** and refresh. The stage should stay the same.
+2. Open [the build routes](../robot_builds_api/robot_builds/routes.py). Look at how the query checks both the build ID and the owner. That’s why guessing a build ID doesn’t give you access.
+3. Run the [local account example](../README.md#try-it-from-the-terminal). Compare the admin response before and after promotion. The [auth code](../robot_builds_api/auth_utils.py) checks the user’s current role each time.
+4. Try changing just the name with PATCH and then PUT. PATCH keeps the notes. PUT clears them when you leave them out. DELETE returns 204 with an empty body.
+5. Restart Compose with a saved build. The local data stays in a PostgreSQL volume. The live app stores its data in Neon.
 
-Cloned into an empty temporary directory with Git credential helpers disabled. The original project had 27 passing tests. The fresh clone used a separate virtual environment, fresh ignored secrets, a separate PostgreSQL volume and host port 18325. The host had the standalone Compose executable. Equivalent Docker plugin commands are in the README.
+## Course milestones
+
+### 1–11 · Setup
+
+I kept the existing project board and brought my local copy up to commit `962bf2f` before working on `feature/be106-backend`. The branch merged into `main` with `--no-ff`. The [README](../README.md) covers the project scope, routes and setup.
+
+The project uses Python 3.12.13, pinned packages and dotenv. The Flask factory sets up the extensions for each environment. The routes command showed both blueprints, and the local Gunicorn health check returned 200 before the factory commit.
+
+| Setup | Debug | Testing | Database | Token lifetime |
+|---|---|---|---|---|
+| Development | On | Off | SQLite | 15 minutes |
+| Compose with production settings | Off | Off | PostgreSQL with Psycopg 3 | 15 minutes |
+
+### 12–20 · Accounts and permissions
+
+I kept migrations `0001` and `0002` and added `316424030cb9`. On a copy of the original SQLite database, the existing user and build stayed linked after the upgrade. Downgrade and upgrade checks used disposable data. The tests also cover email cleanup, duplicate addresses, separate scrypt salts and attempts to set your own role.
+
+For the expiration test, a separate Gunicorn process used a one-minute token. The first `GET /me` returned **200**. After 70 seconds, the same token returned **401 TOKEN_EXPIRED** with the message “Access token has expired.” The normal settings stayed at 15 minutes. Tests also checked HS256, the subject, missing claims, bad signatures, the wrong algorithm and unknown accounts.
+
+Both accounts could update their own profiles. The API rejected protected fields and duplicate emails. On local PostgreSQL, `/admin/ping` returned 403 before CLI promotion and 200 afterward with the same token. The admin list returned 200. Tests also covered demotion and confirmed admins still have to own a build to edit it.
+
+### 21–30 · Builds and ownership
+
+PostgreSQL had the owner foreign key, role constraint and unique email constraint. SQLite tests checked foreign keys and followed the relationship from one developer to two builds and back.
+
+The live test used two accounts. A created build 1 before B tried any of these requests.
+
+| Request | Account A (owner) | Account B |
+|---|---|---|
+| List builds | 200, one build | 200, empty list |
+| GET build 1 | 200, unchanged after B’s attempts | 404 |
+| PATCH build 1 | 200, moved to Testing | 404 |
+| PUT build 1 | 200, renamed to Scout II | 404 |
+| DELETE build 1 | 204, then GET returned 404 | 404 |
+
+Both `/robot-builds` and `/robot_builds` use the same handlers. Local tests switched the owners around and checked both spellings. Build responses use `data`, registration uses `user` and `/me` returns the profile directly.
+
+With 23 local builds and 10 per page, the four requests returned **10, 10, 3 and 0** builds. The total stayed at 23 and the page count stayed at 3. Other checks covered invalid page values, JSON errors, the 405 Allow header and a generic 500. On the fresh local board, Rover demo stayed in Testing after a reload.
+
+### 31–35 · Docker and deployment
+
+Both Compose services were healthy. Gunicorn ran as a non-root user on `0.0.0.0:8000`. PostgreSQL 16.16 reported migration `316424030cb9` at head, and the database check found no pending schema changes.
+
+The live setup uses a free Render Docker service in Ohio and a free Neon PostgreSQL 16.16 database over TLS. Neon showed the same migration version. The first health request timed out after 12 seconds while Render was still deploying. Once the service went live, HTTPS returned 200.
+
+## Starting from a fresh clone
+
+The original project had 27 passing tests. To check whether someone else could run the updated repo, the fresh-clone test started in an empty temporary folder with Git credential helpers disabled. It used a new virtual environment, fresh local secrets, a separate PostgreSQL volume and port 18325. My Mac used `docker-compose` for this run. The README uses `docker compose`.
 
 ```sh
 GIT_TERMINAL_PROMPT=0 git -c credential.helper= clone https://github.com/DigitByte/robot_builds_api.git
@@ -52,7 +88,7 @@ flask --app robot_builds_api db check
 git status -sb
 ```
 
-Selected output from the fresh clone, with unrelated log lines omitted.
+Here’s the relevant output from that run. I left out the install logs. To repeat it at the same revision today, run `git checkout 29c9d16` after cloning.
 
 ```text
 29c9d163fb6d1373931dca474891d479e31fb418
@@ -66,15 +102,15 @@ No new upgrade operations detected.
 ## main...origin/main
 ```
 
-No skips or unresolved failures. An intermediate migration test expected RuntimeError. Flask-Migrate wraps it in SystemExit, so the test now checks the wrapped cause and that both records survived. Ruff and Git whitespace checks passed. Gitleaks found no leaks in the scanned history.
+No tests were skipped. One migration test failed along the way because it expected a RuntimeError. Flask-Migrate wrapped that error in SystemExit. The updated test checks the underlying cause and verifies that both accounts survived. Ruff and Git whitespace checks passed. Gitleaks found no leaks in the history it scanned.
 
-For persistence, a separate synthetic user created build 2 named Persistent test. After `docker-compose down` and `docker-compose up --wait`, GET returned 200 with the same ID and all fields unchanged. DELETE returned 204. This passed in both local Compose projects. No volumes were removed.
+For the local restart check, a test account saved build 2 as **Persistent test**. After `docker-compose down` and `docker-compose up --wait`, GET returned 200 with the same ID and every field unchanged. DELETE returned 204. This worked in both local Compose projects. The volumes stayed in place.
 
-## Live HTTP evidence
+## Live requests and redeployment
 
-Render reported the first release live at 17:20:00 UTC. A separate synthetic account created build 2 before a second deployment of the same revision. After Render reported it live at 17:21:16 UTC the same token retrieved the identical record with 200. Deleting that test build returned 204. HTTPS health still returned 200 and the deployed board JavaScript matched the checkout byte for byte.
+Render marked the first deployment live at 17:20:00 UTC. A separate test account created build 2 before a second deployment of the same commit. Once that deployment went live at 17:21:16 UTC, the same token retrieved the identical build with 200. Deleting it returned 204. Health still returned 200, and the board’s JavaScript matched the local file byte for byte.
 
-The transcript below records curl requests from [smoke.py](../scripts/smoke.py) against https://robot-builds-api.onrender.com. The capture added compact JSON response bodies and redacted emails and tokens. The first two users are A and B. B made the four consecutive item requests returning 404. A then read back its unchanged build. The empty list belongs to B. A made the remaining requests.
+These are the curl results from [smoke.py](../scripts/smoke.py) against [the live service](https://robot-builds-api.onrender.com/). The capture includes the JSON bodies with emails and tokens removed. The four 404s in a row are B’s attempts. The 200 right after them is A reading the original build back.
 
 ```text
 GET /health 200
@@ -129,10 +165,14 @@ GET /robot-builds/1 404 NOT_FOUND
 Owner isolation and CRUD passed.
 ```
 
-## Separate deployment exercise
+## What went wrong in the separate deployment exercise
 
-In a separate clone of [broken-deploy](https://github.com/Maestro-College-AI-Software-Engineering/broken-deploy/tree/6b10fb0) the web logs reported a missing JWT_SECRET and the worker failed to boot. A temporary Compose override supplied the missing secret and bound Gunicorn to 0.0.0.0. Health then returned 503 database_unavailable. Changing localhost to the Compose service name db returned HTTP 200 with {"status":"ok"}. The exercise source was left unchanged.
+The [broken-deploy exercise](https://github.com/Maestro-College-AI-Software-Engineering/broken-deploy/tree/6b10fb0) ran in its own clone. The web logs showed the worker couldn’t start because `JWT_SECRET` was missing. A temporary Compose override supplied the secret and bound Gunicorn to `0.0.0.0`.
 
-## Operational limits
+That got the server running, but health still returned `503 database_unavailable`. Inside the web container, `localhost` pointed back to the web container. Switching the database host to `db` fixed it. Health returned 200 with `{"status":"ok"}`. The exercise source stayed unchanged.
 
-Render auto-deploy is off. Deploy a reviewed main revision manually and check health and an authenticated operation. The public instance is a portfolio demo. Use fictional data. The three synthetic accounts remain, and the live test builds were deleted. The service has no public account deletion, verified email, rate limiting or individual token revocation. Before relying on it for private projects, add abuse controls, backup and restore drills, monitoring and a retention policy. Review [Render free instance limits](https://render.com/docs/free) and [Neon quotas](https://neon.com/pricing).
+## What I’d work on next
+
+I left automatic deployment off so I can review each release before deploying it. After a release, I check health and try a request that needs a login. The three synthetic accounts from these checks remained in Neon. The test builds were deleted.
+
+For now, use fictional data. I’d add account deletion, email verification, rate limits and a way to revoke individual tokens before using this for private projects. I’d also set up monitoring, practice restoring backups and decide how long to keep data. The [Render free plan](https://render.com/docs/free) and [Neon quotas](https://neon.com/pricing) are worth checking before a larger rollout.
