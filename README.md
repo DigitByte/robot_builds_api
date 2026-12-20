@@ -1,94 +1,113 @@
-# Robot Project Tracker
+# Robot Builds API
 
-A personal workbench for robotics projects. Add a build, record parts and test notes, and move it through **Planned**, **Building**, **Testing**, and **Complete**. The browser board and REST API share the same SQLite records.
+A personal workbench for robotics projects. Add a build, record parts and test notes, and move it through **Planned**, **Building**, **Testing**, and **Complete**. The browser board and REST API share the same owner-scoped records.
 
 After starting Flask, open [the project board](http://127.0.0.1:5050/). Create an account or sign in, then select **Add project**. Drag a card to another column to change its stage, or select it to edit its notes or delete it. Use the search box to filter by name or notes, and press **N** to add a project. Changes persist when you sign out.
 
-## Ownership in SQLite
+## Start with Docker
 
-The initial migration creates `users` and `robot_builds`. The required `robot_builds.user_id` column references `users.id`. SQLite checks the foreign key on every application connection, so an insert with a missing or unknown owner fails. An index on `user_id` supports listing one developer's projects. The models use the foreign key directly, without an ORM relationship.
-
-SQLite supplies UTC creation timestamps and the default account role, `user`. The email column has a unique constraint. Passwords are stored as Werkzeug hashes.
-
-## Local setup
-
-From the repository root, run the following in a macOS or Linux shell. The project has been tested with Python 3.13.
+Install Git, Python 3 and Docker with Compose v2 or newer. Run the engine first. On machines with standalone Compose, replace `docker compose` with `docker-compose`. Use synthetic data for this demo.
 
 ```sh
-python3 -m venv .venv
+git clone https://github.com/DigitByte/robot_builds_api.git
+cd robot_builds_api
+python3 scripts/setup_env.py
+docker compose up --build --wait
+docker compose ps
+docker compose exec -T app flask --app robot_builds_api db current
+curl -i http://127.0.0.1:8000/health
+python3 scripts/smoke.py
+```
+
+Open [the board on port 8000](http://127.0.0.1:8000/). The smoke check uses curl and two random accounts. It verifies authentication, duplicate handling, owner isolation, pagination and a full edit and delete cycle. It removes its test build and leaves two synthetic users. Run without Python's `-O` flag so assertions are enabled.
+
+Gunicorn starts after Alembic upgrades the database. The app waits for PostgreSQL 16 on the Compose hostname `db`. Only the app port is exposed on loopback. The named volume `robot_builds_db_data` survives `docker compose down`. Restart with `docker compose up --wait`. Avoid removing volumes unless the data is disposable.
+
+## Local Python and SQLite
+
+From the repository root, use Python 3.12. Run the setup script only if you have no .env. It creates private random values and refuses to overwrite an existing file. Back up an existing database before upgrading.
+
+```sh
+python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-export JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -m pip install -r requirements-dev.txt
+python -m pip check
+test -f .env || python scripts/setup_env.py
+python -m pytest -q
 flask --app robot_builds_api db upgrade
+flask --app robot_builds_api routes
 flask --app robot_builds_api run --port 5050
 ```
 
-The development server listens at `http://127.0.0.1:5050`. Keep the same secret across restarts to keep issued tokens valid. To persist local configuration, copy `.env.example` to `.env`, set the generated key there, then run `set -a; source .env; set +a` before starting Flask. Git ignores that file.
+In another terminal, run `python3 scripts/smoke.py http://127.0.0.1:5050`. Tests use isolated SQLite files. The development database is under instance/. The test requirements include the pinned runtime dependencies and pytest. A venv isolates Python packages, while the Docker image also fixes the runtime and OS family.
 
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `JWT_SECRET_KEY` | HS256 signing key. Use a randomly generated secret. | Required |
-| `JWT_ACCESS_LIFETIME_MINUTES` | Positive integer access-token lifetime | `15` |
-| `DATABASE_URL` | SQLAlchemy connection URI | `sqlite:///robot_builds.db` (under `instance/`) |
+| Setting | Purpose |
+|---|---|
+| APP_ENV | development enables debug, testing isolates SQLite, production requires PostgreSQL |
+| DATABASE_URL | Defaults to sqlite:///robot_builds.db in development. Compose injects its own URL. Managed PostgreSQL uses TLS and Psycopg 3. |
+| JWT_SECRET_KEY | Private random signing key of at least 32 bytes. Generate with Python secrets.token_hex(32). Keep stable between restarts. |
+| JWT_ACCESS_LIFETIME_MINUTES | Positive whole minutes, default 15, maximum 525600 |
+| POSTGRES_PASSWORD | Local Compose only. Use random hex for URL safety. Changing it does not reinitialize an existing volume. |
+| HOST_PORT / PORT | Optional Compose host port / platform server port. Both default to 8000. |
 
-Use `flask --app robot_builds_api db current` to see the installed revision and `flask --app robot_builds_api db check` to check the models against the migrated database. For future schema changes, generate a revision with `db migrate -m "Describe the change"`, inspect it, and then run `db upgrade`. Revision `0001` initializes a fresh database. Revision `0002` adds the project stage and places existing builds in Planned. An existing unversioned database needs a migration tailored to its schema and verified owner IDs before adoption.
+## API
 
-## Authentication and permissions
+Use JSON objects and send `Authorization: Bearer <access_token>` on protected routes. For a working two-user example see [the curl walkthrough](scripts/smoke.py). The browser keeps the JWT in session storage.
 
-Login issues an HS256 access token. Protected routes verify the signature, expiration, and subject and load the current account from the database. Registration always creates a regular user. Administrators can manage all builds. Profile endpoints always refer to the signed-in account, including for administrators.
+| Method | Path | Result |
+|---|---|---|
+| GET | /health | Public 200 {"status":"ok"} |
+| POST | /registration, /register, /auth/register | Public 201 with user object |
+| POST | /login, /auth/login | Public 200 with access_token |
+| GET, PATCH, PUT | /me | Caller only, 200 direct id, email and created_at. Only email can change. |
+| POST | /robot-builds | 201 with data containing the saved record |
+| GET | /robot-builds | 200 with data.items and data.pagination |
+| GET, PATCH, PUT | /robot-builds/{id} | Owner only, 200 with data |
+| DELETE | /robot-builds/{id} | Owner only, 204 empty |
+| GET | /admin/ping | Current admins only, 200 |
+| GET | /admin/robot-builds | Admin read-only list with data.role, items and pagination |
 
-To grant admin access, register the account first and run this command from the configured application environment.
+Registration and login take email (trimmed, lowercased, 1–255 characters) and password (8–128 characters, never trimmed, cannot be all whitespace). Registration cannot set a role. Profiles exclude hashes. The API checks email length and uniqueness but does not verify mailbox ownership.
 
-```sh
-flask --app robot_builds_api promote-admin developer@example.com
+The /robot_builds alias supports the same collection and item operations. Builds include id, name, description, stage, user_id and created_at. Only name (trimmed, 1–255), description (text or null) and stage are writable. POST and PUT require name. PUT resets omitted description to null and stage to Planned. PATCH updates only supplied fields. Stage retains the board's four values. Times use UTC.
+
+Lists use increasing IDs. Try `?page=1&per_page=20`. Page starts at one and is capped at 2147483647. Page size is 1–50. Repeated or malformed pagination values fail. Metadata contains page, per_page, total and pages. The database filters by owner before counting. Empty lists have zero pages and past-end reads return 200 with empty items.
+
+Errors use `{"error":{"code":"NOT_FOUND","message":"Robot build not found."}}` with optional validation fields. Expect 400 for invalid input, 401 for failed credentials, invalid or expired tokens, 403 for insufficient admin rights, 404 for absent or inaccessible records, 405 for wrong method, 409 for duplicate email, 413 for requests over 1 MiB and a generic 500 for unexpected failures.
+
+## Try a local account
+
+Run this Bash example against Compose with a new synthetic address. Use a unique demo password. The trusted CLI promotion below is only for an isolated local database.
+
+```bash
+base=http://127.0.0.1:8000
+email="pilot-$(date +%s)@example.invalid"
+credentials=$(python3 -c 'import json,secrets,sys; print(json.dumps(dict(email=sys.argv[1],password=secrets.token_hex(20))))' "$email")
+post() { curl -fsS -H 'Content-Type: application/json' --data-binary @- "$base/$1"; }
+echo "$credentials" | post registration
+token=$(echo "$credentials" | post login | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
+api() { printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- -H 'Content-Type: application/json' "$@"; }
+api "$base/me"
+api -X PATCH -d "{\"email\":\"new-$email\"}" "$base/me"
+id=$(api -d '{"name":"Scout"}' "$base/robot-builds" | python3 -c 'import json,sys;print(json.load(sys.stdin)["data"]["id"])')
+api -X PATCH -d '{"stage":"Testing"}' "$base/robot-builds/$id"
+api "$base/robot-builds/$id"
+api -i -X DELETE "$base/robot-builds/$id"
+api -i "$base/admin/ping"
+docker compose exec -T app flask --app robot_builds_api promote-admin "new-$email"
+api "$base/admin/ping"
+api "$base/admin/robot-builds"
+unset credentials token
 ```
 
-## Endpoints
+## Design and deployment
 
-Send JSON request bodies with `Content-Type: application/json`. Protected routes require an `Authorization: Bearer <token>` header.
+The Flask factory loads runtime configuration, binds SQLAlchemy and Migrate, and registers the API and build blueprints. One developer owns many builds. The required indexed foreign key enforces ownership in storage. ORM relationships provide navigation in Python. Alembic manages schema changes. The email migration stops on collisions so an operator can resolve them before retrying.
 
-| Method | Path | Access | Result |
-| --- | --- | --- | --- |
-| POST | `/registration` | Public | Supply email and password. Returns the profile in `user` (201). |
-| POST | `/login` | Public | Supply email and password. Returns `access_token` (200). |
-| GET | `/me` | Signed in | Returns `user` with ID, email, and creation time. |
-| PATCH, PUT | `/me` | Signed in | Supply only `email`. Returns the updated profile. |
-| GET | `/admin/ping` | Admin | Returns `{"message":"pong"}`. |
-| GET | `/robot-builds` | Signed in | Returns accessible builds in `robot_builds`, ordered by ID. |
-| POST | `/robot-builds` | Signed in | Supply `name` and optional `description` and `stage`. Returns the new `robot_build` (201). |
-| GET | `/robot-builds/<id>` | Owner or admin | Returns one `robot_build`. |
-| PATCH | `/robot-builds/<id>` | Owner or admin | Edit name, description, or stage. Send a null description to clear it. |
-| DELETE | `/robot-builds/<id>` | Owner or admin | Deletes the build (204, empty body). |
+Werkzeug scrypt salts and hashes passwords. Verification checks a candidate against the stored hash. HS256 signs readable JWT claims. Only the verified subject determines identity. Admin permissions come from the current database row. Ordinary routes always enforce ownership, even for admins. Signing out clears the browser token. A copied token remains valid until expiry unless the signing key changes.
 
-Email and build names are trimmed and accept 1–255 characters. Emails are case-sensitive. Passwords accept 8–128 characters. The service assigns ownership from the authenticated account and rejects attempts to set or transfer ownership in build requests.
+For the hosted demo, create a Neon PostgreSQL database and a single Render Docker web service from main. Set APP_ENV to production, DATABASE_URL to the provider's direct PostgreSQL connection with sslmode=require, a new JWT_SECRET_KEY and a 15-minute lifetime in the service environment. Render supplies PORT. Set /health as the health path. Keep one instance and serialize migrations before scaling out. Verify with `python3 scripts/smoke.py https://YOUR-SERVICE` only on a service you control. Free instances may sleep. Health tests process availability, while the smoke check also exercises storage.
 
-Errors carry an `error` object with `code` and `message`. Validation errors include `fields` (400). Authentication failures return 401, a regular user at the admin endpoint gets 403, and an unavailable build returns 404, including when another user owns it. Duplicate email returns 409.
+If startup fails, check `docker compose logs --tail=40 app` for missing variables, a wrong database host or migration failure. Check `docker compose ps` for DB readiness. Use HOST_PORT if 8000 is busy. For a 401, sign in again and check Bearer syntax. Keep credentials out of logs and screenshots.
 
-### Try a build
-
-In a second shell, use a disposable local account.
-
-```sh
-base=http://127.0.0.1:5050
-creds='{"email":"developer@example.com","password":"local-demo-password"}'
-curl -sS -X POST "$base/registration" -H 'Content-Type: application/json' -d "$creds"
-token=$(curl -sS -X POST "$base/login" -H 'Content-Type: application/json' -d "$creds" |
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-curl -sS "$base/me" -H "Authorization: Bearer $token"
-curl -sS -X POST "$base/robot-builds" -H "Authorization: Bearer $token" \
-  -H 'Content-Type: application/json' -d '{"name":"Line follower","description":"Dual infrared sensors"}'
-curl -sS "$base/robot-builds" -H "Authorization: Bearer $token"
-```
-
-## Tests
-
-```sh
-source .venv/bin/activate
-python -m pytest -q
-```
-
-Each test migrates a temporary SQLite database. Coverage includes password hashing, authentication, role changes, two-user isolation, admin access, build ownership, and database constraints.
-
-## Scope
-
-This tracker runs locally. Tokens expire after the configured lifetime. There is no refresh or logout endpoint. The build list is unpaginated, and the development server is intended for local use.
+This portfolio demo tracks projects and notes. It does not drive physical robots. Future work includes component inventories, rate limiting, verified account recovery and per-session revocation.
